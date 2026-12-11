@@ -1,5 +1,5 @@
 import { valorDaHora, preco, totalLista, lucroValido, LUCRO, tempoTxt, hojeISO, somaDias, dataBR, diaMes, formatarTelefone } from './calc.js';
-import { imagemOrcamento, textoOrcamento, textoTabela } from './orcamento.js';
+import { imagemOrcamento, textoOrcamento, textoNotinha, textoTabela, validoAte } from './orcamento.js';
 import { usarMoeda, dinheiro, dinheiroRedondo, simbolo, opcoesMoeda } from './moeda.js';
 
 // ---------- Dados no aparelho ----------
@@ -25,11 +25,13 @@ function inicial() {
     lista: null, // vários serviços para a mesma cliente: { itens, lucro }
     adicionando: false, // o cálculo em andamento vai para a lista
     orcamentos: [],
+    validade: 7, // por quantos dias o orçamento vale (a última escolha dela)
   };
 }
 
 let S;
 try { S = { ...inicial(), ...JSON.parse(localStorage.getItem(CHAVE)) }; } catch { S = inicial(); }
+S.validade ??= 7; // quem usava antes da validade ajustável
 S.hora.lucro ??= LUCRO; // quem configurou antes do lucro ajustável
 S.atelie = { nome: '', telefone: '', endereco: '', ...S.atelie };
 const salvar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(S)); } catch { /* sem espaço */ } };
@@ -396,7 +398,7 @@ T.resultado = {
   lista: paraLista,
   orcamento() {
     const p = preco(S.hora, S.atual.min, S.atual.material, S.atual.lucro, S.atual.fixo);
-    S.orc = { descricao: descricaoAtual(), valor: p.ideal, minimo: p.minimo, cliente: '', prazo: somaDias(hojeISO(), 7), prazoOpcao: 7, obs: '' };
+    S.orc = { descricao: descricaoAtual(), valor: p.ideal, minimo: p.minimo, cliente: '', prazo: somaDias(hojeISO(), 7), prazoOpcao: 7, validadeOpcao: S.validade, obs: '' };
     salvar(); ir('#/orc1');
   },
 };
@@ -452,7 +454,7 @@ T.lista = {
     S.orc = {
       descricao: resumoItens(t.linhas),
       itens: t.linhas.map((l) => ({ nome: l.nome, qtd: l.qtd, valor: l.ideal })),
-      valor: t.ideal, minimo: t.minimo, cliente: '', prazo: somaDias(hojeISO(), 7), prazoOpcao: 7, obs: '',
+      valor: t.ideal, minimo: t.minimo, cliente: '', prazo: somaDias(hojeISO(), 7), prazoOpcao: 7, validadeOpcao: S.validade, obs: '',
     };
     salvar(); ir('#/orc1');
   },
@@ -506,6 +508,40 @@ T.orc3 = {
   continuar() {
     const d = document.getElementById('data');
     if (d) { if (!d.value) return aviso('Escolha a data.'); S.orc.prazo = d.value; }
+    salvar(); ir('#/orcv');
+  },
+};
+
+// Validade: por quantos dias o orçamento vale.
+const VALIDADES = [[3, '3 dias'], [7, '7 dias'], [15, '15 dias'], [30, '30 dias']];
+const validadeTxt = (d) => `Válido por ${d} ${d === 1 ? 'dia' : 'dias'}, até ${dataBR(somaDias(hojeISO(), d))}`;
+
+T.orcv = {
+  render: () => {
+    const v = S.orc.validadeOpcao ?? S.validade;
+    const outra = v === 'data' || !VALIDADES.some(([d]) => d === v);
+    return `${topo('Orçamento', '#/orc3')}
+    ${pergunta('Por quantos dias o orçamento vale?', 'Depois dessa data, o preço pode mudar.')}
+    ${opcoes('validade', [...VALIDADES, ['data', 'Escolher data']], outra ? 'data' : v)}
+    ${outra ? `<input class="texto" type="date" id="validade" value="${S.orc.validoAte || somaDias(hojeISO(), typeof v === 'number' ? v : 7)}" min="${somaDias(hojeISO(), 1)}">`
+      : `<p class="destaque-data">${validadeTxt(v)}</p>`}
+    ${continuar()}`;
+  },
+  validade(el) {
+    const v = el.dataset.v;
+    S.orc.validadeOpcao = v === 'data' ? 'data' : Number(v);
+    salvar(); render();
+  },
+  continuar() {
+    const d = document.getElementById('validade');
+    if (d) {
+      if (!d.value) return aviso('Escolha a data.');
+      if (d.value <= hojeISO()) return aviso('Escolha uma data depois de hoje.');
+      S.orc.validoAte = d.value;
+    } else {
+      S.orc.validoAte = somaDias(hojeISO(), S.orc.validadeOpcao);
+      S.validade = S.orc.validadeOpcao; // fica marcada no próximo orçamento
+    }
     salvar(); ir('#/orc4');
   },
 };
@@ -513,7 +549,7 @@ T.orc3 = {
 const SUGESTOES_OBS = ['Metade do valor para começar', 'Pagamento na entrega', 'Aceito Pix'];
 
 T.orc4 = {
-  render: () => `${topo('Orçamento', '#/orc3')}
+  render: () => `${topo('Orçamento', '#/orcv')}
     ${pergunta('Quer escrever alguma observação?', 'Não é obrigatório. Toque numa sugestão ou escreva a sua.')}
     <div class="sugestoes">${SUGESTOES_OBS.map((s) => `<button class="chip" data-acao="sugestao" data-v="${esc(s)}">${esc(s)}</button>`).join('')}</div>
     <textarea class="texto" id="obs" rows="3" placeholder="Observação (opcional)">${esc(S.orc.obs)}</textarea>
@@ -549,6 +585,7 @@ T.atelie = {
 function criarOrcamento() {
   const o = { id: uid(), criadoEm: hojeISO(), ...S.orc, entregue: false };
   delete o.prazoOpcao;
+  delete o.validadeOpcao;
   S.orcamentos.unshift(o);
   if (o.itens) S.lista = null; // a lista virou orçamento
   S.orc = null;
@@ -558,11 +595,11 @@ function criarOrcamento() {
 
 const achar = (id) => S.orcamentos.find((o) => o.id === id);
 
-async function enviar(o) {
-  const texto = textoOrcamento(o, S.atelie);
+async function enviar(o, nota = false) {
+  const texto = nota ? textoNotinha(o, S.atelie) : textoOrcamento(o, S.atelie);
   try {
-    const blob = await imagemOrcamento(o, S.atelie);
-    const arq = new File([blob], `orcamento-${o.cliente.toLowerCase().replace(/\s+/g, '-')}.png`, { type: 'image/png' });
+    const blob = await imagemOrcamento(o, S.atelie, nota);
+    const arq = new File([blob], `${nota ? 'notinha' : 'orcamento'}-${o.cliente.toLowerCase().replace(/\s+/g, '-')}.png`, { type: 'image/png' });
     if (navigator.canShare?.({ files: [arq] })) {
       await navigator.share({ files: [arq], text: texto });
       return;
@@ -577,10 +614,10 @@ async function copiar(texto) {
   try { await navigator.clipboard.writeText(texto); aviso('Texto copiado. Agora é só colar.'); } catch { aviso('Não foi possível copiar.'); }
 }
 
-async function mostrarImagem(o) {
+async function mostrarImagem(o, nota = false) {
   const img = document.getElementById('previa');
   if (!img) return;
-  const blob = await imagemOrcamento(o, S.atelie);
+  const blob = await imagemOrcamento(o, S.atelie, nota);
   img.src = URL.createObjectURL(blob);
 }
 
@@ -606,7 +643,7 @@ T.orcamentos = {
     const lista = [...S.orcamentos].sort((a, b) => Number(a.entregue) - Number(b.entregue));
     return `${topo('Meus orçamentos', '#/inicio')}
       ${lista.length ? `<div class="lista-orc">${lista.map((o) => `<a class="orc ${o.entregue ? 'entregue' : ''}" href="#/orcamento/${o.id}">
-          <div><b>${o.entregue ? '✓ ' : ''}${esc(o.cliente)}</b><span>${esc(o.descricao)}</span></div>
+          <div><b>${o.entregue ? '✓ ' : ''}${esc(o.cliente)}</b><span>${esc(o.descricao)}</span>${o.notinha ? '<span class="tag-nota">Notinha feita</span>' : ''}</div>
           <div class="orc-dir"><b>${brl(o.valor)}</b><span>${o.entregue ? 'Entregue' : `Até ${diaMes(o.prazo)}`}</span></div>
         </a>`).join('')}</div>`
         : '<p class="vazio">Você ainda não fez nenhum orçamento. Calcule um preço e toque em <b>Fazer orçamento para a cliente</b>.</p>'}
@@ -622,6 +659,8 @@ T.orcamento = {
     return `${topo('Orçamento', '#/orcamentos')}
       <img id="previa" class="previa" alt="Orçamento para ${esc(o.cliente)}: ${esc(o.descricao)}, ${brl(o.valor)}">
       <button class="btn principal whats" data-acao="enviar">Mandar de novo</button>
+      <a class="btn principal" href="#/notinha/${o.id}">${o.notinha ? 'Ver a notinha' : 'Fazer a notinha'}</a>
+      <p class="ajuda">A notinha de compra é para quando a cliente fechou o serviço.</p>
       <button class="btn secundario" data-acao="entregue">${o.entregue ? 'Desmarcar entregue' : 'Marcar como entregue'}</button>
       <button class="btn perigo" data-acao="apagar">Apagar</button>`;
   },
@@ -631,6 +670,31 @@ T.orcamento = {
     const o = achar(rotaId());
     if (!confirm(`Apagar o orçamento de ${o.cliente}?`)) return;
     S.orcamentos = S.orcamentos.filter((x) => x.id !== o.id); salvar(); ir('#/orcamentos');
+  },
+};
+
+// --- Notinha de compra (quando a cliente fechou) ---
+
+T.notinha = {
+  render: (id) => {
+    const o = achar(id);
+    if (!o) return `${topo('', '#/orcamentos')}<p>Orçamento não encontrado.</p>`;
+    if (!o.notinha) { o.notinha = { data: hojeISO() }; salvar(); }
+    setTimeout(() => mostrarImagem(o, true));
+    return `${topo('Notinha de compra', `#/orcamento/${o.id}`)}
+      <img id="previa" class="previa" alt="Notinha de compra de ${esc(o.cliente)}: ${esc(o.descricao)}, ${brl(o.valor)}">
+      <button class="btn principal whats" data-acao="enviar">Mandar pelo WhatsApp</button>
+      <button class="btn secundario" data-acao="copiar">Copiar texto</button>
+      <button class="btn secundario" data-acao="hoje">Mudar a data para hoje</button>
+      <button class="btn perigo" data-acao="desfazer">Desfazer a notinha</button>`;
+  },
+  enviar: () => enviar(achar(rotaId()), true),
+  copiar: () => copiar(textoNotinha(achar(rotaId()), S.atelie)),
+  hoje() { achar(rotaId()).notinha.data = hojeISO(); salvar(); aviso('Data da notinha: hoje'); render(); },
+  desfazer() {
+    const o = achar(rotaId());
+    if (!confirm(`Desfazer a notinha de ${o.cliente}? O orçamento continua guardado.`)) return;
+    delete o.notinha; salvar(); ir(`#/orcamento/${o.id}`);
   },
 };
 
@@ -739,6 +803,9 @@ T.ajustes = {
     <h2>Moeda</h2>
     <select class="texto seletor-moeda" id="a-moeda" aria-label="Moeda">${opcoesMoeda(S.moeda)}</select>
     <p class="ajuda">Para quem trabalha fora do Brasil. Os valores já digitados não são convertidos.</p>
+    <h2>Validade do orçamento</h2>
+    ${opcoes('validade', VALIDADES, S.validade)}
+    <p class="ajuda">Já vem marcada em cada orçamento novo. Você pode mudar em cada um.</p>
     ${continuar('salvar', 'Salvar')}
     <h2 class="ajustes-sec">Seus preços</h2>
     <a class="btn secundario" href="#/tabela">Minha tabela de preços</a>
@@ -754,7 +821,12 @@ T.ajustes = {
       endereco: document.getElementById('a-end').value.trim(),
     };
     S.moeda = document.getElementById('a-moeda').value;
+    const v = document.querySelector('[data-acao="validade"][aria-checked="true"]');
+    if (v) S.validade = Number(v.dataset.v);
     salvar(); aviso('Dados do ateliê salvos'); ir('#/inicio');
+  },
+  validade(el) { // marca sem perder o que ela já digitou
+    document.querySelectorAll('[data-acao="validade"]').forEach((b) => b.setAttribute('aria-checked', String(b === el)));
   },
   apagarTudo() {
     if (!confirm('Apagar TUDO deste celular? O valor da hora, a tabela, os orçamentos e os dados do ateliê vão sumir.')) return;

@@ -3,7 +3,8 @@ import { dataBR, somaDias } from './calc.js';
 import { dinheiro } from './moeda.js';
 
 const MARSALA = '#6E2A3C';
-const VALIDADE_DIAS = 7;
+const VALIDADE_DIAS = 7; // orçamentos antigos, de antes da validade ajustável
+export const validoAte = (o) => o.validoAte || somaDias(o.criadoEm, VALIDADE_DIAS);
 
 const somaItens = (o) => (o.itens || []).reduce((t, i) => t + i.valor, 0);
 const nomeItem = (i) => `${i.qtd > 1 ? `${i.qtd}× ` : ''}${i.nome}`;
@@ -22,7 +23,26 @@ export function textoOrcamento(o, atelie) {
     `Pronto até ${dataBR(o.prazo)}`,
     o.obs ? `Observação: ${o.obs}` : null,
     '',
-    `Orçamento válido até ${dataBR(somaDias(o.criadoEm, VALIDADE_DIAS))}`,
+    `Orçamento válido até ${dataBR(validoAte(o))}`,
+    atelie.telefone ? `WhatsApp ${atelie.telefone}` : null,
+    atelie.endereco || null,
+  ].filter((l) => l !== null).join('\n');
+}
+
+// Notinha de compra: o que a cliente fechou, sem prazo, validade nem pagamento.
+export function textoNotinha(o, atelie) {
+  const desc = descontoDe(o);
+  return [
+    atelie.nome ? `*${atelie.nome}*` : null,
+    '*Notinha de compra*',
+    `Cliente: ${o.cliente}`,
+    `Data: ${dataBR(o.notinha?.data || o.criadoEm)}`,
+    '',
+    ...(o.itens
+      ? [...o.itens.map((i) => `${nomeItem(i)}: ${dinheiro(i.valor)}`), ...(desc ? [`Desconto: −${dinheiro(desc)}`] : []), `*Total: ${dinheiro(o.valor)}*`]
+      : [`${o.descricao}: *${dinheiro(o.valor)}*`]),
+    '',
+    'Obrigada pela preferência!',
     atelie.telefone ? `WhatsApp ${atelie.telefone}` : null,
     atelie.endereco || null,
   ].filter((l) => l !== null).join('\n');
@@ -52,7 +72,7 @@ function linhas(ctx, texto, largura) {
   return out;
 }
 
-export async function imagemOrcamento(o, atelie) {
+export async function imagemOrcamento(o, atelie, nota = false) {
   if (document.fonts?.ready) await document.fonts.ready;
   const W = 1080;
   const M = 90; // margem
@@ -69,7 +89,8 @@ export async function imagemOrcamento(o, atelie) {
     const tam = parseInt(fonte.match(/(\d+)px/)[1], 10);
     blocos.push({ ls, fonte, cor, gap, alt: tam * 1.25, alinhar });
   };
-  add(`Orçamento para ${o.cliente}`, `500 44px ${sans}`, '#6B6B6B', 70);
+  if (nota) add(`Cliente: ${o.cliente}  ·  ${dataBR(o.notinha?.data || o.criadoEm)}`, `500 40px ${sans}`, '#6B6B6B', 70);
+  else add(`Orçamento para ${o.cliente}`, `500 44px ${sans}`, '#6B6B6B', 70);
   if (o.itens) {
     // Cada serviço numa linha: nome à esquerda, valor à direita.
     const desc = descontoDe(o);
@@ -87,9 +108,13 @@ export async function imagemOrcamento(o, atelie) {
   }
   const iValor = blocos.length;
   add(dinheiro(o.valor), `600 120px ${serif}`, MARSALA, o.itens ? 6 : 30);
-  add(`Pronto até ${dataBR(o.prazo)}`, `600 44px ${sans}`, '#2B2522', 70);
-  if (o.obs) add(o.obs, `400 40px ${sans}`, '#2B2522', 30);
-  add(`Orçamento válido até ${dataBR(somaDias(o.criadoEm, VALIDADE_DIAS))}`, `400 34px ${sans}`, '#6B6B6B', 60);
+  if (nota) {
+    add('Obrigada pela preferência!', `italic 500 46px ${serif}`, MARSALA, 70);
+  } else {
+    add(`Pronto até ${dataBR(o.prazo)}`, `600 44px ${sans}`, '#2B2522', 70);
+    if (o.obs) add(o.obs, `400 40px ${sans}`, '#2B2522', 30);
+    add(`Orçamento válido até ${dataBR(validoAte(o))}`, `400 34px ${sans}`, '#6B6B6B', 60);
+  }
 
   const topoAlt = 230;
   const corpo = blocos.reduce((t, b) => t + b.gap + b.ls.length * b.alt, 0);
@@ -108,7 +133,7 @@ export async function imagemOrcamento(o, atelie) {
   ctx.fillText(nome, M, 140);
   ctx.font = `500 30px ${sans}`;
   ctx.globalAlpha = 0.8;
-  ctx.fillText('ORÇAMENTO', M, 190);
+  ctx.fillText(nota ? 'NOTINHA DE COMPRA' : 'ORÇAMENTO', M, 190);
   ctx.globalAlpha = 1;
 
   let y = topoAlt;
