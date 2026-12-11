@@ -282,14 +282,14 @@ T.tempo = {
     return `${topo('Conserto ou ajuste', a.servicoId ? '#/conserto' : '#/outroNome')}
       ${pergunta(`Quanto tempo você leva para fazer: ${esc(a.nome.toLowerCase())}?`, a.servicoId ? 'Já vem marcado o tempo médio. Ajuste se você for mais rápida ou mais devagar.' : '')}
       <div class="ajuste-tempo">
-        <button class="btn redondo" data-acao="menos" aria-label="Menos 15 minutos">− 15 min</button>
+        <button class="btn redondo" data-acao="menos" aria-label="Menos 5 minutos">− 5 min</button>
         <output aria-live="polite">${tempoTxt(a.min)}</output>
-        <button class="btn redondo" data-acao="mais" aria-label="Mais 15 minutos">+ 15 min</button>
+        <button class="btn redondo" data-acao="mais" aria-label="Mais 5 minutos">+ 5 min</button>
       </div>
       ${continuar()}`;
   },
-  menos() { S.atual.min = Math.max(5, S.atual.min - 15); salvar(); render(); },
-  mais() { S.atual.min += 15; salvar(); render(); },
+  menos() { S.atual.min = Math.max(5, S.atual.min - 5); salvar(); render(); },
+  mais() { S.atual.min += 5; salvar(); render(); },
   continuar() {
     const s = S.servicos.find((x) => x.id === S.atual.servicoId);
     if (s) s.min = S.atual.min; // o tempo dela fica guardado para a próxima vez
